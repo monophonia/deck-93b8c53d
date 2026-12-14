@@ -72,6 +72,7 @@ body[data-step="1"] #dL .stag,body[data-step="2"] #dR .stag{fill:var(--org);anim
 .screen .row{display:flex;align-items:flex-start;justify-content:space-between}
 #stepNo{width:46px;height:46px;background:var(--org);color:#fff;font-size:31px;font-weight:400;display:flex;align-items:center;justify-content:center;border-radius:2px;letter-spacing:0}
 .bpm{text-align:right;color:#98958e;font-size:8.5px;font-weight:600}
+.bpm span{display:block;margin-top:4px}
 .bpm b{display:block;color:var(--org);font-size:36px;font-weight:300;letter-spacing:.02em;line-height:1}
 #stepEn{font-size:14px;font-weight:500;line-height:1.5;letter-spacing:.08em}
 #stepZh{font-size:12.5px;color:#98958e;letter-spacing:.05em;line-height:1.5;font-weight:400}
@@ -101,7 +102,7 @@ svg text{font-family:"Jura","Helvetica Neue","PingFang TC",sans-serif;letter-spa
   <section class="unit mix">
     <div class="brand"><strong>BAR 台放送中</strong><span>2 ch stereo mixer</span></div>
     <div class="screen">
-      <div class="row"><div id="stepNo">1</div><div class="bpm">BPM<b id="bpm">112</b></div></div>
+      <div class="row"><div id="stepNo">1</div><div class="bpm">BPM<b id="bpm">112</b><span id="snd">sound off</span></div></div>
       <div id="stepEn"></div>
     </div>
     <div class="tone">
@@ -170,6 +171,7 @@ class Deck extends AudioWorkletProcessor{
     this.pos=p;this.rate=r;this.port.postMessage(p);return true}}
 registerProcessor('deck',Deck);`;
 
+let sndShown='',engine='';
 let ctx,mout,padBus,xfVal=0,xfF,step=1,lastTouch=Date.now(),ready=false,LEN=0,BEAT=0,shownBpm=0;
 const decks={},padBufs={};
 const $=s=>document.querySelector(s);
@@ -397,6 +399,7 @@ async function start2(){
       catch(e){await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET],{type:'application/javascript'})))}})(),
       new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),3000))]);
     useWorklet=true}}catch(e){useWorklet=false}
+  engine=useWorklet?' a':' b';
   mout=ctx.createGain();mout.gain.value=.75;const comp=ctx.createDynamicsCompressor();mout.connect(comp);comp.connect(ctx.destination);
   padBus=ctx.createGain();padBus.gain.value=.9;padBus.connect(mout);makePads(ctx.sampleRate);
   BEAT=ctx.sampleRate*60/BPM;
@@ -421,6 +424,7 @@ function frame(t){
     else{const tg=d.needle?master():0;d.vis+=(tg-d.vis)*Math.min(1,dt*10);d.ang+=d.vis*W0*dt;
       if(d.sent!==tg){d.sent=tg;post(d,{target:tg,k:d.needle?.01:.0004})}}
     d.disc.style.transform=`rotate(${d.ang}rad)`}
+  const st=(ctx&&ctx.state==='running'?'sound on':'sound off')+engine;if(st!==sndShown){sndShown=st;$('#snd').textContent=st}
   const b=Math.round(BPM*master());if(b!==shownBpm){shownBpm=b;$('#bpm').textContent=b}
   if(ready&&Date.now()-lastTouch>IDLE_MS){lastTouch=Date.now();reset()}
   requestAnimationFrame(frame);
@@ -430,8 +434,17 @@ buildDeck('L');buildDeck('R');
 xfF=mkFader($('#xf'),$('#xf .knob'),{min:0,max:1,value:0,cb:setXf});
 for(const s of['L','R'])loadSong(decks[s],0);
 $('#reset').addEventListener('click',reset);
-const wake=()=>{if(ctx&&ctx.state!=='running')ctx.resume()};
-for(const ev of['pointerdown','pointerup','touchend','click'])document.addEventListener(ev,wake,true);
+// 手機出聲：iPhone 靜音鍵開著時網頁音效會被關掉，先放一段無聲音檔把音訊切到「媒體播放」就不受靜音鍵影響
+const sil=new Audio();sil.loop=true;sil.setAttribute('playsinline','');
+(()=>{const n=4000,b=new Uint8Array(44+n),v=new DataView(b.buffer);const w=(o,t)=>{for(let i=0;i<t.length;i++)b[o+i]=t.charCodeAt(i)};
+  w(0,'RIFF');v.setUint32(4,36+n,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,8000,true);v.setUint16(32,1,true);v.setUint16(34,8,true);w(36,'data');v.setUint32(40,n,true);b.fill(128,44);
+  sil.src=URL.createObjectURL(new Blob([b],{type:'audio/wav'}))})();
+let unlocked=false;
+const wake=()=>{try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+  if(sil.paused)sil.play().catch(()=>{});
+  if(!ctx)return;if(ctx.state!=='running')ctx.resume();
+  if(!unlocked){try{const s=ctx.createBufferSource();s.buffer=ctx.createBuffer(1,1,22050);s.connect(ctx.destination);s.start(0);unlocked=true}catch(e){}}};
+for(const ev of['pointerdown','pointerup','touchstart','touchend','click'])document.addEventListener(ev,wake,true);
 document.addEventListener('pointerdown',()=>{lastTouch=Date.now()},true);
 document.addEventListener('pointermove',()=>{lastTouch=Date.now()},true);
 document.addEventListener('contextmenu',e=>e.preventDefault());
